@@ -42,17 +42,31 @@ li:first-child{border-top:0}
 .rt b{color:var(--live)}
 .msg{color:var(--mute);font-size:14px;padding:6px 0}
 .err{color:#c0392b;font-size:14px}
+.hdr{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#reset[hidden],#edit[hidden]{display:none}
+body.edit #edit{background:#141414;color:var(--acc)}
+.grp h2{display:flex;align-items:center;gap:6px}
+.drag{display:none;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;padding:6px 10px;margin:-6px 0 -6px -10px;font-size:20px;line-height:1;color:var(--mute)}
+body.edit .drag{display:inline-block}
+body.edit .stop{border-style:dashed}
+body.edit .grp{outline:1px dashed var(--line);outline-offset:6px;border-radius:12px}
+.sortable-ghost{opacity:.35}
+.sortable-chosen .drag{cursor:grabbing}
+#hint{display:none;max-width:1240px;margin:12px auto 0;padding:0 max(4vw,16px);font-size:14px;color:var(--mute)}
+body.edit #hint{display:block}
 footer{max-width:1240px;margin:auto;padding:0 max(4vw,16px) 24px;color:var(--mute);font-size:13px}
 </style>
 </head>
 <body>
 <header>
   <h1>Próximos autocarros</h1>
-  <div><span id="status">A carregar…</span> <button id="refresh">Atualizar</button></div>
+  <div class="hdr"><span id="status">A carregar…</span> <button id="refresh">Atualizar</button> <button id="edit">Organizar</button> <button id="reset" hidden>Repor ordem</button></div>
 </header>
+<p id="hint">Arrasta pela pega ⠿ para mudar a ordem dos grupos e das paragens dentro de cada grupo. A ordem fica guardada neste dispositivo.</p>
 <main id="board"></main>
 <div id="lb" hidden><figure><img alt=""><figcaption><p></p><a target="_blank" rel="noopener">Abrir no Street View ↗</a></figcaption></figure></div>
 <footer>Verde = tempo real · cinzento = horário previsto. Atualiza sozinho a cada 30 s. Dados: API pública da Carris Metropolitana.</footer>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.2/Sortable.min.js"></script>
 <script>
 {
 const API = 'https://api.carrismetropolitana.pt/v2';
@@ -91,9 +105,22 @@ function thumb(s){
   return `<a class="thumb" href="${sv}" target="_blank" rel="noopener" title="Abrir Street View"><i></i></a>`;
 }
 
+// ordem personalizada (guardada no navegador)
+const KEY = 'ordem-paragens';
+let saved = null;
+try{ saved = JSON.parse(localStorage.getItem(KEY)); }catch(e){}
+if(saved){
+  const gpos = n => { const i = (saved.groups || []).indexOf(n); return i < 0 ? 999 : i; };
+  GROUPS.sort((a,b) => gpos(a.name) - gpos(b.name));
+  for(const g of GROUPS){
+    const o = saved.stops && saved.stops[g.name];
+    if(o){ const p = id => { const i = o.indexOf(id); return i < 0 ? 999 : i; }; g.stops.sort((a,b) => p(a.id) - p(b.id)); }
+  }
+}
+
 board.innerHTML = GROUPS.map(g => `
-  <section class="grp${g.stops.length>2?' wide':''}"><h2>${esc(g.name)}</h2><div class="pair">
-  ${g.stops.map(s => `<div class="stop"><h3><span class="ttl">${thumb(s)}<span>${esc(g.name)} ${s.dir}<small>${esc(s.nm)}</small></span></span>
+  <section class="grp${g.stops.length>2?' wide':''}" data-g="${esc(g.name)}"><h2><span class="drag gd" title="Arrastar grupo">⠿</span>${esc(g.name)}</h2><div class="pair">
+  ${g.stops.map(s => `<div class="stop" data-id="${s.id}"><h3><span class="ttl"><span class="drag sd" title="Arrastar paragem">⠿</span>${thumb(s)}<span>${esc(g.name)} ${s.dir}<small>${esc(s.nm)}</small></span></span>
     <a href="https://carrismetropolitana.pt/stops/${s.web}" target="_blank" rel="noopener">${s.web} ↗</a></h3>
     <ul id="s${s.id}"><li class="msg">A carregar…</li></ul></div>`).join('')}
   </div></section>`).join('');
@@ -162,6 +189,35 @@ board.addEventListener('click', e => {
 });
 lb.addEventListener('click', e => { if(!e.target.closest('a')) lb.hidden = true; });
 document.addEventListener('keydown', e => { if(e.key === 'Escape') lb.hidden = true; });
+
+// organizar por arrastar (SortableJS)
+const editBtn = document.getElementById('edit'), resetBtn = document.getElementById('reset');
+const sorts = [];
+function saveOrder(){
+  const o = {groups:[], stops:{}};
+  board.querySelectorAll('.grp').forEach(sec => {
+    o.groups.push(sec.dataset.g);
+    o.stops[sec.dataset.g] = [...sec.querySelectorAll('.stop')].map(d => d.dataset.id);
+  });
+  try{ localStorage.setItem(KEY, JSON.stringify(o)); }catch(e){}
+}
+if(window.Sortable){
+  const opts = {animation:150, disabled:true, onEnd:saveOrder, delay:0, forceFallback:true, fallbackTolerance:3};
+  sorts.push(Sortable.create(board, {...opts, handle:'.gd', draggable:'.grp'}));
+  board.querySelectorAll('.pair').forEach(p => sorts.push(Sortable.create(p, {...opts, handle:'.sd', draggable:'.stop'})));
+}else{
+  editBtn.hidden = true;
+}
+editBtn.addEventListener('click', () => {
+  const on = document.body.classList.toggle('edit');
+  sorts.forEach(s => s.option('disabled', !on));
+  editBtn.textContent = on ? 'Concluído' : 'Organizar';
+  resetBtn.hidden = !on;
+});
+resetBtn.addEventListener('click', () => {
+  try{ localStorage.removeItem(KEY); }catch(e){}
+  location.reload();
+});
 
 document.getElementById('refresh').addEventListener('click', refresh);
 loadLines().then(refresh);
